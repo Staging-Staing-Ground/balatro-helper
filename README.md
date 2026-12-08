@@ -20,6 +20,11 @@ mirror.
 - Shows native Balatro UI above the hand: selected/best/cheapest-win score
   estimates, play-vs-discard advice, shop and pack rankings, build tips, and
   buttons to select the suggested play or discard.
+- In shops and at Blind select, shows a build forecast: archetype match and
+  missing pieces from prior-knowledge tables, sampled score distribution from
+  the current deck, Boss stress tests (Needle/Eye/Psychic), Ante 8 or Endless
+  scaling projection, and a Pursue / Pursue with fix / Pivot / Desperate
+  verdict. Sampling uses a local RNG only.
 - `F8` toggles the helper UI.
 - `F9` toggles exact next-draw display. This cheat feature is off by default.
 

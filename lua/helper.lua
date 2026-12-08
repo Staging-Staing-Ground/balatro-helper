@@ -657,23 +657,57 @@ local XMULT_JOKERS = {
     j_idol=true, j_baron=true, j_bloodstone=true, j_ramen=true,
 }
 
+local RETRIGGER_JOKERS = {
+    j_mime=true, j_sock_and_buskin=true, j_hanging_chad=true, j_dusk=true,
+    j_selzer=true, j_hack=true,
+}
+local SCALING_JOKERS = {
+    j_constellation=true, j_hologram=true, j_vampire=true, j_lucky_cat=true,
+    j_campfire=true, j_throwback=true, j_glass=true, j_hit_the_road=true,
+    j_caino=true, j_yorick=true, j_square=true, j_runner=true, j_castle=true,
+    j_wee=true, j_green_joker=true, j_red_card=true, j_flash=true,
+    j_trousers=true, j_ride_the_bus=true, j_fortune_teller=true, j_hiker=true,
+}
+local ECONOMY_JOKERS = {
+    j_golden=true, j_rocket=true, j_egg=true, j_to_the_moon=true,
+    j_cloud_9=true, j_delayed_grat=true, j_rough_gem=true, j_satellite=true,
+}
+
 local function build_profile()
     local profile = { suits = {}, faces = 0, enhanced = 0, steel = 0, glass = 0,
-                      has_xmult = false, hand_name = nil, hand_level = 0, hand_played = 0 }
+                      kings = 0, aces = 0, low = 0, deck_size = 0,
+                      has_xmult = false, xmult_count = 0, retrigger_count = 0,
+                      scaling_count = 0, economy_count = 0, joker_keys = {},
+                      hand_name = nil, hand_level = 0, hand_played = 0, hand_levels = {} }
     for _, c in ipairs(full_deck()) do
+        profile.deck_size = profile.deck_size + 1
         local s = suit(c)
         if s and not is_stone(c) then profile.suits[s] = (profile.suits[s] or 0) + 1 end
         if is_face(c) then profile.faces = profile.faces + 1 end
+        if rank(c) == 13 then profile.kings = profile.kings + 1 end
+        if rank(c) == 14 then profile.aces = profile.aces + 1 end
+        if rank(c) and rank(c) <= 5 then profile.low = profile.low + 1 end
         if enhancement(c) then profile.enhanced = profile.enhanced + 1 end
         if enhancement(c) == "m_steel" then profile.steel = profile.steel + 1 end
         if enhancement(c) == "m_glass" then profile.glass = profile.glass + 1 end
     end
     for _, j in ipairs(jokers()) do
-        if XMULT_JOKERS[center_key(j)] and not j.debuff then profile.has_xmult = true end
+        local key = center_key(j)
+        if key and not j.debuff then
+            profile.joker_keys[key] = (profile.joker_keys[key] or 0) + 1
+            if XMULT_JOKERS[key] then
+                profile.has_xmult = true
+                profile.xmult_count = profile.xmult_count + 1
+            end
+            if RETRIGGER_JOKERS[key] then profile.retrigger_count = profile.retrigger_count + 1 end
+            if SCALING_JOKERS[key] then profile.scaling_count = profile.scaling_count + 1 end
+            if ECONOMY_JOKERS[key] then profile.economy_count = profile.economy_count + 1 end
+        end
     end
     if G and is_table(G.GAME) and is_table(G.GAME.hands) then
         local best_score = -1
         for name, hand in pairs(G.GAME.hands) do
+            profile.hand_levels[name] = num(hand.level, 1)
             local score = num(hand.level, 1) * 3 + num(hand.played, 0)
             if score > best_score then
                 best_score = score
@@ -715,6 +749,402 @@ local function build_tip(profile)
         return "Steel cards found: keep them held; Red Seals/Mime scale hard."
     end
     return "Build: secure Chips + Mult first, then XMult and retriggers."
+end
+
+-- ---------------------------------------------------------------------------
+-- Prior knowledge: build archetypes, sampled forecast, Boss stress tests
+--
+-- Priors are readable tables/formulas, not runtime guessing. Early Antes lean
+-- on archetype match; later Antes lean on sampled score distribution versus
+-- known Blind growth. Sampling uses a local RNG only and never touches the
+-- game's RNG or Joker calculate functions.
+-- ---------------------------------------------------------------------------
+
+local function profile_has(profile, key)
+    return profile and profile.joker_keys and (profile.joker_keys[key] or 0) > 0
+end
+
+local function profile_any(profile, keys)
+    for _, key in ipairs(keys) do
+        if profile_has(profile, key) then return true end
+    end
+    return false
+end
+
+local function archetype_matches(profile)
+    if profile._archetypes then return profile._archetypes end
+    local deck = math.max(1, profile.deck_size or 52)
+    local dollars = num(G and G.GAME and G.GAME.dollars, 0)
+    local matches = {}
+    local function add(name, score, pieces)
+        local m = { name = name, score = clamp(round(score), 0, 99),
+                    pieces = pieces or {}, missing = {}, missing_keys = {} }
+        matches[#matches + 1] = m
+        return m
+    end
+    local function missing(m, label, keys)
+        if not profile_any(profile, keys) then
+            m.missing[#m.missing + 1] = label
+            for _, key in ipairs(keys) do m.missing_keys[key] = true end
+        end
+    end
+    local function hand_level(name) return num(profile.hand_levels[name], 1) end
+
+    local face = add("Face/Baron",
+        18 + 34 * math.min(1, profile.faces / 18) + 14 * math.min(1, profile.kings / 6)
+        + (profile_has(profile, "j_baron") and 22 or 0)
+        + (profile_has(profile, "j_triboulet") and 24 or 0)
+        + (profile_has(profile, "j_photograph") and 10 or 0)
+        + (profile_has(profile, "j_sock_and_buskin") and 12 or 0)
+        + (profile_has(profile, "j_pareidolia") and 10 or 0),
+        { j_baron=true, j_triboulet=true, j_photograph=true,
+          j_sock_and_buskin=true, j_pareidolia=true, j_mime=true })
+    missing(face, "Baron/Triboulet", { "j_baron", "j_triboulet" })
+    missing(face, "face retrigger", { "j_sock_and_buskin", "j_mime", "j_selzer" })
+
+    local steel = add("Steel held-card",
+        10 + 18 * math.min(1, profile.steel / 4) + 12 * math.min(1, profile.kings / 6)
+        + (profile_has(profile, "j_baron") and 24 or 0)
+        + (profile_has(profile, "j_mime") and 20 or 0)
+        + (profile_has(profile, "j_steel_joker") and 16 or 0),
+        { j_baron=true, j_mime=true, j_steel_joker=true, j_blueprint=true, j_brainstorm=true })
+    missing(steel, "Steel cards/Mime", { "j_mime", "j_steel_joker" })
+    missing(steel, "Baron", { "j_baron" })
+
+    local flush = add("Flush/suit",
+        14 + 38 * math.min(1, (profile.top_suit_count or 0) / 22)
+        + 6 * math.min(3, hand_level("Flush") - 1)
+        + (profile_has(profile, "j_tribe") and 20 or 0)
+        + (profile_any(profile, { "j_ancient", "j_bloodstone", "j_arrowhead", "j_onyx_agate" }) and 12 or 0)
+        + (profile_any(profile, { "j_smeared", "j_four_fingers" }) and 10 or 0),
+        { j_tribe=true, j_ancient=true, j_bloodstone=true, j_arrowhead=true,
+          j_onyx_agate=true, j_smeared=true, j_four_fingers=true })
+    missing(flush, "suit XMult", { "j_tribe", "j_ancient", "j_bloodstone" })
+    missing(flush, "suit fixing", { "j_smeared", "j_four_fingers" })
+
+    local small = add("Pair/small-hand",
+        22 + 7 * math.min(3, math.max(hand_level("Pair"), hand_level("High Card")) - 1)
+        + (profile_has(profile, "j_duo") and 18 or 0)
+        + (profile_has(profile, "j_half") and 10 or 0)
+        + (profile_has(profile, "j_hanging_chad") and 14 or 0)
+        + (profile_has(profile, "j_hack") and 10 or 0)
+        + (profile_has(profile, "j_splash") and 8 or 0)
+        + 8 * math.min(2, profile.retrigger_count),
+        { j_duo=true, j_half=true, j_hanging_chad=true, j_hack=true,
+          j_splash=true, j_selzer=true, j_dusk=true })
+    missing(small, "small-hand XMult", { "j_duo", "j_card_sharp", "j_acrobat" })
+    missing(small, "retrigger", { "j_hanging_chad", "j_hack", "j_selzer", "j_dusk" })
+
+    local straight = add("Straight",
+        16 + 7 * math.min(3, hand_level("Straight") - 1)
+        + (profile_has(profile, "j_order") and 20 or 0)
+        + (profile_has(profile, "j_runner") and 14 or 0)
+        + (profile_has(profile, "j_shortcut") and 14 or 0)
+        + (profile_has(profile, "j_four_fingers") and 12 or 0),
+        { j_order=true, j_runner=true, j_shortcut=true, j_four_fingers=true })
+    missing(straight, "Straight XMult", { "j_order" })
+    missing(straight, "consistency", { "j_shortcut", "j_four_fingers" })
+
+    local scaling = add("Scaling XMult",
+        18 + 16 * math.min(2, profile.xmult_count) + 10 * math.min(3, profile.scaling_count)
+        + 8 * math.min(1, profile.enhanced / 16)
+        + (profile_has(profile, "j_blueprint") and 14 or 0)
+        + (profile_has(profile, "j_brainstorm") and 14 or 0),
+        { j_blueprint=true, j_brainstorm=true, j_constellation=true, j_hologram=true,
+          j_vampire=true, j_lucky_cat=true, j_campfire=true, j_caino=true, j_yorick=true })
+    missing(scaling, "XMult", { "j_constellation", "j_hologram", "j_vampire",
+        "j_lucky_cat", "j_campfire", "j_blueprint", "j_brainstorm" })
+    missing(scaling, "copy/retrigger", { "j_blueprint", "j_brainstorm",
+        "j_mime", "j_sock_and_buskin", "j_hanging_chad" })
+
+    local econ = add("Economy into power",
+        16 + 26 * math.min(1, dollars / 50) + 12 * math.min(2, profile.economy_count)
+        + (profile.has_xmult and 16 or 0),
+        { j_golden=true, j_rocket=true, j_egg=true, j_to_the_moon=true,
+          j_cloud_9=true, j_delayed_grat=true })
+    missing(econ, "economy Joker", { "j_golden", "j_rocket", "j_egg", "j_to_the_moon" })
+    missing(econ, "spending target XMult", { "j_blueprint", "j_brainstorm",
+        "j_constellation", "j_hologram", "j_campfire" })
+
+    table.sort(matches, function(a, b) return a.score > b.score end)
+    profile._archetypes = matches
+    return matches
+end
+
+local function candidate_plays(cards)
+    local out, seen = {}, {}
+    local index_of = {}
+    for i, c in ipairs(cards) do index_of[c] = i end
+    local function add(subset)
+        if not subset or #subset == 0 or #subset > 5 then return end
+        local ids = {}
+        for _, c in ipairs(subset) do ids[#ids + 1] = index_of[c] or 0 end
+        table.sort(ids)
+        local key = table.concat(ids, ",")
+        if not seen[key] then
+            seen[key] = true
+            out[#out + 1] = subset
+        end
+    end
+    local function card_value(c)
+        return num(c.base and c.base.nominal, 0) + (enhancement(c) and 8 or 0)
+    end
+    local sorted = {}
+    for _, c in ipairs(cards) do sorted[#sorted + 1] = c end
+    table.sort(sorted, function(a, b) return card_value(a) > card_value(b) end)
+    for size = 1, math.min(5, #sorted) do
+        local subset = {}
+        for i = 1, size do subset[#subset + 1] = sorted[i] end
+        add(subset)
+    end
+    for i = 1, #cards do
+        for j = i + 1, #cards do add({ cards[i], cards[j] }) end
+    end
+    local by_rank, by_suit = {}, {}
+    for _, c in ipairs(cards) do
+        local r, s = rank(c), suit(c)
+        if r then
+            by_rank[r] = by_rank[r] or {}
+            by_rank[r][#by_rank[r] + 1] = c
+        end
+        if s and not is_stone(c) then
+            by_suit[s] = by_suit[s] or {}
+            by_suit[s][#by_suit[s] + 1] = c
+        end
+    end
+    local pair_groups, trip_groups = {}, {}
+    for r, group in pairs(by_rank) do
+        table.sort(group, function(a, b) return card_value(a) > card_value(b) end)
+        for size = 2, math.min(5, #group) do
+            local subset = {}
+            for i = 1, size do subset[#subset + 1] = group[i] end
+            add(subset)
+        end
+        if #group >= 2 then pair_groups[#pair_groups + 1] = { rank = r, cards = group } end
+        if #group >= 3 then trip_groups[#trip_groups + 1] = { rank = r, cards = group } end
+    end
+    table.sort(pair_groups, function(a, b) return a.rank > b.rank end)
+    for i = 1, math.min(6, #pair_groups) do
+        for j = i + 1, math.min(6, #pair_groups) do
+            local subset = { pair_groups[i].cards[1], pair_groups[i].cards[2],
+                             pair_groups[j].cards[1], pair_groups[j].cards[2] }
+            add(subset)
+            for _, c in ipairs(sorted) do
+                if c ~= subset[1] and c ~= subset[2] and c ~= subset[3] and c ~= subset[4] then
+                    add({ subset[1], subset[2], subset[3], subset[4], c })
+                    break
+                end
+            end
+        end
+    end
+    for _, trip in ipairs(trip_groups) do
+        for _, pair in ipairs(pair_groups) do
+            if pair.rank ~= trip.rank then
+                add({ trip.cards[1], trip.cards[2], trip.cards[3],
+                      pair.cards[1], pair.cards[2] })
+            end
+        end
+    end
+    for _, group in pairs(by_suit) do
+        table.sort(group, function(a, b) return card_value(a) > card_value(b) end)
+        for _, size in ipairs({ 4, 5 }) do
+            if #group >= size then
+                local subset = {}
+                for i = 1, size do subset[#subset + 1] = group[i] end
+                add(subset)
+            end
+        end
+    end
+    local best_by_rank = {}
+    for r, group in pairs(by_rank) do best_by_rank[r] = group[1] end
+    for start = 14, 6, -1 do
+        local subset = {}
+        for r = start, start - 4, -1 do
+            if best_by_rank[r] then subset[#subset + 1] = best_by_rank[r] end
+        end
+        if #subset == 5 then add(subset) end
+    end
+    if best_by_rank[14] and best_by_rank[5] and best_by_rank[4]
+        and best_by_rank[3] and best_by_rank[2] then
+        add({ best_by_rank[14], best_by_rank[5], best_by_rank[4],
+              best_by_rank[3], best_by_rank[2] })
+    end
+    return out
+end
+
+local BLIND_BASE = { 300, 800, 2000, 5000, 11000, 20000, 35000, 50000,
+                     110000, 560000, 7200000, 300000000 }
+local function blind_base(ante)
+    ante = math.max(1, math.floor(num(ante, 1)))
+    if BLIND_BASE[ante] then return BLIND_BASE[ante] end
+    return BLIND_BASE[#BLIND_BASE] * (8 ^ (ante - #BLIND_BASE))
+end
+
+local function percentile(sorted, p)
+    if #sorted == 0 then return 0 end
+    local i = clamp(math.ceil(p * #sorted), 1, #sorted)
+    return sorted[i]
+end
+
+local function forecast(profile)
+    local ante = is_table(G and G.GAME and G.GAME.round_resets)
+        and num(G.GAME.round_resets.ante, 1) or 1
+    local dollars = num(G and G.GAME and G.GAME.dollars, 0)
+    local resets = is_table(G and G.GAME and G.GAME.round_resets) and G.GAME.round_resets or {}
+    local hands = clamp(math.floor(num(resets.hands, 4)), 1, 8)
+    local discards = clamp(math.floor(num(resets.discards, 3)), 0, 8)
+    local hand_size = 8
+    if G and G.hand and is_table(G.hand.config) then
+        hand_size = clamp(math.floor(num(G.hand.config.card_limit, 8)), 5, 10)
+    end
+    local joker_sig = {}
+    for key, count in pairs(profile.joker_keys) do
+        joker_sig[#joker_sig + 1] = key .. "x" .. count
+    end
+    table.sort(joker_sig)
+    local key = table.concat({ ante, dollars, profile.deck_size, profile.faces,
+        profile.steel, profile.glass, profile.top_suit or "", profile.top_suit_count or 0,
+        profile.hand_name or "", profile.hand_level, hands, discards, hand_size,
+        table.concat(joker_sig, ",") }, "|")
+    if BH.forecast_key == key and BH.forecast then return BH.forecast end
+
+    local deck = full_deck()
+    if #deck < 5 then return nil end
+    local seed = 2166136261
+    for i = 1, #key do seed = (seed * 16777619 + key:byte(i)) % 2147483648 end
+    local function rand()
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        return seed / 2147483648
+    end
+
+    local best_scores, alt_scores, five_scores = {}, {}, {}
+    local samples = 90
+    for _ = 1, samples do
+        local idx = {}
+        for i = 1, #deck do idx[i] = i end
+        local sample = {}
+        for i = 1, math.min(hand_size, #deck) do
+            local j = i + math.floor(rand() * (#deck - i + 1))
+            idx[i], idx[j] = idx[j], idx[i]
+            sample[#sample + 1] = deck[idx[i]]
+        end
+        local best, alt, five = 0, 0, 0
+        for _, subset in ipairs(candidate_plays(sample)) do
+            local est = estimate(subset)
+            if est and not est.debuffed then
+                if est.score > best then best = est.score end
+                if est.hand_name ~= profile.hand_name and est.score > alt then alt = est.score end
+                if #subset == 5 and est.score > five then five = est.score end
+            end
+        end
+        best_scores[#best_scores + 1] = best
+        alt_scores[#alt_scores + 1] = alt
+        five_scores[#five_scores + 1] = five
+    end
+    local sorted = {}
+    for _, v in ipairs(best_scores) do sorted[#sorted + 1] = v end
+    table.sort(sorted)
+    local median = percentile(sorted, 0.5)
+    local p25 = percentile(sorted, 0.25)
+
+    local function clear_prob(scores, target, hand_count)
+        local trials, wins = 400, 0
+        local discard_factor = 1 + math.min(0.18, 0.06 * discards)
+        for _ = 1, trials do
+            local total = 0
+            for _ = 1, hand_count do
+                total = total + scores[1 + math.floor(rand() * #scores)] * discard_factor
+            end
+            if total >= target then wins = wins + 1 end
+        end
+        return wins / trials
+    end
+
+    local boss_target = blind_base(ante) * 2
+    local clear = clear_prob(best_scores, boss_target, hands)
+    local eye = clear_prob(alt_scores, boss_target, hands)
+    local psychic = clear_prob(five_scores, boss_target, hands)
+    local needle_wins = 0
+    for _, v in ipairs(best_scores) do if v >= boss_target then needle_wins = needle_wins + 1 end end
+    local needle = needle_wins / #best_scores
+
+    local growth = 0.10 + 0.07 * math.min(2, profile.xmult_count)
+        + 0.05 * math.min(2, profile.retrigger_count)
+        + 0.05 * math.min(3, profile.scaling_count)
+        + 0.02 * math.min(4, math.max(0, profile.hand_level - 1))
+        + (dollars >= 25 and 0.04 or 0)
+    if not profile.has_xmult then growth = math.min(growth, 0.22) end
+    growth = math.min(growth, 0.55)
+    local current_total = median * hands
+    local finish_ante = math.max(8, ante)
+    local finish_target = blind_base(finish_ante) * 2
+    local projected = current_total * ((1 + growth) ^ math.max(0, finish_ante - ante))
+    local projected_ratio = finish_target > 0 and projected / finish_target or 0
+    local needed_growth = nil
+    if ante < 8 and current_total > 0 then
+        needed_growth = (finish_target / current_total) ^ (1 / (8 - ante)) - 1
+    end
+
+    local top = archetype_matches(profile)[1]
+    local fragility = 0
+    if needle < 0.15 then fragility = fragility + 0.08 end
+    if eye < 0.45 then fragility = fragility + 0.06 end
+    if psychic < 0.45 then fragility = fragility + 0.04 end
+    local worth = 0.45 * clear + 0.35 * math.min(1, projected_ratio)
+        + 0.20 * (top and top.score / 100 or 0) - fragility
+
+    local verdict, reason
+    if clear < 0.35 and ante >= 2 then
+        verdict, reason = "Desperate", "survival first; spend and take variance"
+    elseif worth >= 0.68 and clear >= 0.65 then
+        verdict, reason = "Pursue", "survival and scaling both look live"
+    elseif top and top.score >= 45 and projected_ratio >= 0.55 then
+        verdict = "Pursue with fix"
+        reason = "missing " .. (top.missing[1] or "scaling")
+    elseif ante >= 3 and projected_ratio < 0.5 then
+        verdict, reason = "Pivot", "current direction projects short of Ante 8"
+    else
+        verdict, reason = "Keep options open", "priors are not committed yet"
+    end
+    if not profile.has_xmult and ante >= 3 and verdict == "Pursue" then
+        verdict, reason = "Pursue with fix", "missing XMult"
+    end
+
+    local result = {
+        ante = ante, median = median, p25 = p25, clear = clear, needle = needle,
+        eye = eye, psychic = psychic, growth = growth, needed_growth = needed_growth,
+        projected_ratio = projected_ratio, finish_ante = finish_ante,
+        worth = worth, verdict = verdict, reason = reason, top = top,
+    }
+    BH.forecast_key, BH.forecast = key, result
+    return result
+end
+
+local function forecast_lines(profile)
+    local ok, f = pcall(forecast, profile)
+    if not ok or not f then return {} end
+    local lines = {}
+    if f.top then
+        local missing = #f.top.missing > 0 and (" | missing " .. table.concat(f.top.missing, ", ")) or ""
+        lines[#lines + 1] = string.format("Build: %s %d/100%s", f.top.name, f.top.score, missing)
+    end
+    lines[#lines + 1] = string.format(
+        "Forecast: clear Ante %s Boss ~%d%% | median hand %s",
+        fmt(f.ante), round(f.clear * 100), fmt(round(f.median)))
+    lines[#lines + 1] = string.format(
+        "Boss stress: Needle %d%% | Eye %d%% | Psychic %d%%",
+        round(f.needle * 100), round(f.eye * 100), round(f.psychic * 100))
+    if f.needed_growth then
+        lines[#lines + 1] = string.format(
+            "Ante 8: projected %.2fx target | need %d%%/Ante, capacity ~%d%%",
+            f.projected_ratio, round(f.needed_growth * 100), round(f.growth * 100))
+    else
+        lines[#lines + 1] = string.format(
+            "Endless: projected %.2fx current Boss target | growth capacity ~%d%%/Ante",
+            f.projected_ratio, round(f.growth * 100))
+    end
+    lines[#lines + 1] = "Verdict: " .. f.verdict .. " - " .. f.reason .. "."
+    return lines
 end
 
 local SHOP_RATINGS = {
@@ -828,6 +1258,17 @@ local function rate_shop_card(card, profile)
         rating = rating + 8
         reason = reason .. "; fills XMult gap"
     end
+    if set == "Joker" then
+        local top = archetype_matches(profile)[1]
+        if top and top.score >= 40 and top.pieces[key] then
+            rating = rating + 6
+            reason = reason .. "; fits " .. top.name
+        end
+        if top and top.missing_keys[key] then
+            rating = rating + 8
+            reason = reason .. "; missing piece"
+        end
+    end
     if set == "Joker" and G and G.jokers and is_table(G.jokers.config) then
         local slots = num(G.jokers.config.card_limit, 5) - #jokers()
         local negative = is_table(card.edition) and card.edition.negative
@@ -879,6 +1320,7 @@ local function shop_lines(profile)
     else
         lines[#lines + 1] = "Advice: no must-buy. Save or take a cheap pack."
     end
+    for _, line in ipairs(forecast_lines(profile)) do lines[#lines + 1] = line end
     lines[#lines + 1] = build_tip(profile)
     return lines
 end
@@ -1060,6 +1502,7 @@ local function build_lines()
         if tip then lines[#lines + 1] = tip end
         lines[#lines + 1] = "Skip only for a strong Tag or a bad matchup;"
         lines[#lines + 1] = "shops and money usually beat skipping early."
+        for _, line in ipairs(forecast_lines(profile)) do lines[#lines + 1] = line end
         lines[#lines + 1] = build_tip(profile)
     elseif state == states.TAROT_PACK or state == states.PLANET_PACK
         or state == states.SPECTRAL_PACK or state == states.STANDARD_PACK
@@ -1332,6 +1775,10 @@ refresh(true)
 BalatroHelper = {
     estimate = estimate,
     best_play = best_play,
+    build_profile = build_profile,
+    archetype_matches = archetype_matches,
+    forecast = forecast,
+    forecast_lines = forecast_lines,
     refresh = function() refresh(true) end,
     toggle = toggle_visible,
 }
